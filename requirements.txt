@@ -1,0 +1,4 @@
+paramiko
+ollama
+python-dotenv
+rich
