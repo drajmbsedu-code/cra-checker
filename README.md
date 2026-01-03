@@ -33,14 +33,13 @@ CRA-Checker is a Python-based command-line tool designed to audit a remote Linux
     Edit `.env` with your `REMOTE_IP`, `SSH_USER`, `SSH_PASS`, and optionally, the `OLLAMA_MODEL`.
 
 3.  **Build the environment:**
-    The `build.sh` script automates the setup process. It creates a Python virtual environment, installs dependencies, and performs necessary checks.
-    ```bash
-    chmod +x build.sh
-    ./build.sh
+    The `build.ps1` script automates the setup process. It creates a Python virtual environment, installs dependencies, and performs necessary checks.
+    ```powershell
+    ./build.ps1
     ```
     To start with a fresh virtual environment, use the `clean` option:
-    ```bash
-    ./build.sh clean
+    ```powershell
+    ./build.ps1 clean
     ```
 
 ## Usage
@@ -52,10 +51,9 @@ CRA-Checker is a Python-based command-line tool designed to audit a remote Linux
     ```
 
 2.  **Run the Audit:**
-    The `run.sh` script activates the environment and executes the main application.
-    ```bash
-    chmod +x run.sh
-    ./run.sh
+    The `run.ps1` script activates the environment and executes the main application.
+    ```powershell
+    ./run.ps1
     ```
     The script will verify the `.env` file and Ollama service before running the audit. A report file named `CRA_Audit_[IP]_[Date].md` will be generated in the project root.
 
