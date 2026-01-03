@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Virtual Environment
+.venv/
+
+# Environment variables
+.env
+
+# Generated Reports
+CRA_Audit_*.md
+
+# IDE / Editor specific
+.vscode/
+.idea/
+
+# OS Specific
+.DS_Store
+Thumbs.db
