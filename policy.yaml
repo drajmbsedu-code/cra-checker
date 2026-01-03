@@ -1,0 +1,50 @@
+# policy.yaml
+# The Legal Policy Layer
+# This file contains the "What" - purely legal/compliance requirements.
+# The 'mapping_id' links to the technical commands in commands.yaml.
+
+policy_name: "CRA Annex I Essential Requirements"
+version: "1.0"
+
+rules:
+  - id: CRA-2.1-PORTS
+    mapping_id: CRA-2.1-PORTS
+    name: Unnecessary Open Ports
+    section: CRA Annex I (2.1) - Security by Design
+    description: Checks for unnecessary open ports to reduce attack surface.
+    severity: critical
+
+  - id: CRA-2.a-UNPATCHED
+    mapping_id: CRA-2.a-UNPATCHED
+    name: Unpatched Software
+    section: CRA Annex I (2.a) - Vulnerability Management
+    description: Identifies unpatched software packages that may contain known vulnerabilities.
+    severity: high
+
+  - id: CRA-2.b-PASSWORDS-ROOT-SSH
+    mapping_id: CRA-2.b-PASSWORDS-ROOT-SSH
+    name: Default/Null Passwords & Root SSH Login
+    section: CRA Annex I (2.b) - Secure by Default
+    description: Verifies that root SSH login is disabled and checks for accounts with empty or default passwords.
+    severity: critical
+
+  - id: CRA-2.j-RUNNING-SERVICES
+    mapping_id: CRA-2.j-RUNNING-SERVICES
+    name: Running Services
+    section: CRA Annex I (2.j) - Attack Surface Reduction
+    description: Lists all currently running system services to identify potentially unneeded active components.
+    severity: medium
+
+  - id: CRA-2.a-KERNAL-VULNERABILITIES
+    mapping_id: CRA-2.a-KERNAL-VULNERABILITIES
+    name: Check for Kernel Vulnerabilities
+    section: CRA Annex I (2.a) - Vulnerability Management
+    description: Checks for known kernel vulnerabilities using a common tool.
+    severity: critical
+
+  - id: CRA-2.f-FIREWALL-STATUS
+    mapping_id: CRA-2.f-FIREWALL-STATUS
+    name: Firewall Status
+    section: CRA Annex I (2.f) - Minimise attack surface
+    description: Checks the status of the system firewall.
+    severity: high

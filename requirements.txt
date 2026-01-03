@@ -2,3 +2,6 @@ paramiko
 ollama
 python-dotenv
 rich
+PyYAML
+pytest
+pytest-mock

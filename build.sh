@@ -98,6 +98,11 @@ log_verbose "Activating using $VENV_ACTIVATE_SCRIPT"
 source "$VENV_ACTIVATE_SCRIPT"
 log_verbose "Virtual environment activated."
 
+# --- Pip upgrade ---
+log "Checking and upgrading pip..."
+python -m pip install --upgrade pip
+log "Pip check and upgrade complete."
+
 # --- Dependency installation ---
 log "Installing dependencies from requirements.txt..."
 pip install -r requirements.txt

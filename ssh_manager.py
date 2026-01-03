@@ -76,6 +76,54 @@ class SSHManager:
             logging.error(f"Error executing command '{command}' on {self.hostname}: {e}")
             return None, f"Error executing command: {e}"
 
+    def get_remote_os_distribution(self):
+        """
+        Detects the remote operating system distribution and platform by reading /etc/os-release.
+
+        Returns:
+            dict: A dictionary containing:
+                  - 'id': Primary OS ID (e.g., 'debian', 'ubuntu'), 'default' if not found.
+                  - 'id_like': A list of IDs this OS is "like" (e.g., ['debian', 'ubuntu']), empty list if not found.
+                  - 'platform': General platform ('linux', 'windows', 'macos'), 'linux' by default.
+        """
+        os_info = {'id': 'default', 'id_like': [], 'platform': 'linux'} # Default to linux
+
+        # First, try to get platform from uname -a for broader classification (e.g., Windows)
+        stdout_uname, stderr_uname = self.execute_command("uname -a")
+        if stdout_uname:
+            uname_output = stdout_uname.lower()
+            if "windows" in uname_output or "microsoft" in uname_output: # Covers WSL/Cygwin that might also report linux
+                os_info['platform'] = "windows"
+            elif "darwin" in uname_output:
+                os_info['platform'] = "macos"
+            elif "linux" in uname_output: # Explicitly confirm Linux for os-release check
+                os_info['platform'] = "linux"
+        
+        # If it's not a Linux platform, no need to check /etc/os-release
+        if os_info['platform'] != "linux":
+            logging.info(f"Detected non-Linux platform via uname: {os_info['platform']}. Skipping /etc/os-release.")
+            return os_info
+
+        logging.info(f"Attempting to detect OS distribution on {self.hostname} using /etc/os-release...")
+        stdout_os_release, stderr_os_release = self.execute_command("cat /etc/os-release")
+
+        if stderr_os_release and "No such file or directory" not in stderr_os_release:
+            logging.warning(f"Could not read /etc/os-release on {self.hostname}. Stderr: {stderr_os_release}")
+            # Keep defaults, but log.
+        elif not stdout_os_release:
+            logging.warning(f"Empty output when reading /etc/os-release on {self.hostname}.")
+            # Keep defaults, but log.
+        else:
+            for line in stdout_os_release.splitlines():
+                if line.startswith("ID="):
+                    os_info['id'] = line.split("=")[1].strip('"').lower()
+                elif line.startswith("ID_LIKE="):
+                    # ID_LIKE can be space-separated, e.g., "debian ubuntu"
+                    os_info['id_like'] = [x.strip().lower() for x in line.split("=")[1].strip('"').split()]
+        
+        logging.info(f"Detected OS Info: {os_info}")
+        return os_info
+
     def close(self):
         """
         Closes the SSH connection.
@@ -109,7 +157,11 @@ if __name__ == "__main__":
         if stderr:
             print(f"Error checking hostname: {stderr}")
 
-        # Test command 2: List files in /tmp (safe command)
+        # Test command 2: Get OS Distribution
+        distro = ssh_manager.get_remote_os_distribution()
+        print(f"Remote OS Distribution: {distro}")
+
+        # Test command 3: List files in /tmp (safe command)
         stdout, stderr = ssh_manager.execute_command("ls -la /tmp")
         if stdout:
             print(f"\nFiles in /tmp:\n{stdout}")

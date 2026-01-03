@@ -33,6 +33,20 @@ if [ ! -f ".env" ]; then
 fi
 log ".env file found."
 
+# --- Check for policy.yaml file ---
+if [ ! -f "policy.yaml" ]; then
+    log "Error: 'policy.yaml' file not found. Please ensure it exists in the project root."
+    exit 1
+fi
+log "policy.yaml file found."
+
+# --- Check for commands.yaml file ---
+if [ ! -f "commands.yaml" ]; then
+    log "Error: 'commands.yaml' file not found. Please ensure it exists in the project root."
+    exit 1
+fi
+log "commands.yaml file found."
+
 # --- Check if Ollama service is running ---
 log "Checking if Ollama service is running at http://localhost:11434..."
 if command -v curl &> /dev/null; then
