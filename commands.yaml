@@ -1,8 +1,10 @@
 # commands.yaml
 # The Technical Execution Layer
 # This file contains the "How" - the actual commands to execute for each mapping_id.
+# Every command here must be a member of CommandValidator.ALLOWED_COMMANDS in
+# audit_logic.py; commands that are not allowlisted are blocked (fail closed).
 
-- mapping_id: CRA-2.1-PORTS
+- mapping_id: CRA-2.j-PORTS
   commands:
     default: "ss -tulpn"
     debian: "ss -tulpn"
@@ -10,27 +12,26 @@
 
 - mapping_id: CRA-2.a-UNPATCHED
   commands:
-    default: "echo 'No default command for unpatched software; distro-specific command required.'"
     debian: "apt list --upgradable"
-    fedora: "dnf list --upgrades"
+    fedora: "dnf list upgrades"
 
-- mapping_id: CRA-2.b-PASSWORDS-ROOT-SSH
+- mapping_id: CRA-2.d-PASSWORDS-ROOT-SSH
   commands:
     default: |
-      grep 'PermitRootLogin' /etc/ssh/sshd_config
-      grep -E '^(root|daemon|bin|sys|sync|games|man|lp|mail|news|uucp|proxy|www-data|backup|list|irc|gnats|nobody)::+' /etc/shadow
+      grep -E 'Include|Match|PermitRootLogin' /etc/ssh/sshd_config
+      grep -E '^[^:]*::' /etc/shadow
 
 - mapping_id: CRA-2.j-RUNNING-SERVICES
   commands:
     default: "systemctl list-units --type=service --state=running"
 
-- mapping_id: CRA-2.a-KERNAL-VULNERABILITIES
+- mapping_id: CRA-2.a-KERNEL-VULNERABILITIES
   commands:
     default: "uname -r"
     debian: "uname -r"
     fedora: "uname -r"
 
-- mapping_id: CRA-2.f-FIREWALL-STATUS
+- mapping_id: CRA-2.j-FIREWALL-STATUS
   commands:
     default: "ufw status"
     debian: "ufw status"

@@ -12,6 +12,7 @@ __pycache__/
 
 # Generated Reports
 CRA_Audit_*.md
+.audit_trace.log
 
 # IDE / Editor specific
 .vscode/

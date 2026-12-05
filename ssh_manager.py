@@ -1,6 +1,7 @@
-import paramiko
 import logging
 import os
+
+import paramiko
 from dotenv import load_dotenv
 
 # Configure logging
@@ -9,35 +10,54 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(
 class SSHManager:
     """
     Manages secure SSH connections and command execution on remote Linux servers.
+
+    Authentication uses SSH keys or an SSH agent only. Password authentication
+    is deliberately not supported so credentials never need to be stored in a
+    .env file. Unknown host keys are rejected: the target host must already be
+    present in the system or user known_hosts file, otherwise the connection
+    is refused (paramiko.RejectPolicy).
     """
-    def __init__(self, hostname, username, password=None, port=22):
+    def __init__(self, hostname, username, port=22, key_filename=None):
         self.hostname = hostname
         self.username = username
-        self.password = password
         self.port = port
+        self.key_filename = key_filename
         self.client = None
         self._connect()
 
     def _connect(self):
         """
         Establishes an SSH connection to the remote host.
-        Handles connection errors gracefully.
+
+        Raises:
+            paramiko.ssh_exception.SSHException: if the host key is unknown
+                (not found in known_hosts) or any other SSH error occurs.
+            paramiko.ssh_exception.AuthenticationException: if key/agent
+                authentication fails.
         """
         try:
             logging.info(f"Attempting to connect to SSH host: {self.username}@{self.hostname}:{self.port}")
             self.client = paramiko.SSHClient()
             self.client.load_system_host_keys()
-            self.client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            # Refuse hosts that are not in known_hosts instead of adding them
+            # automatically. AutoAddPolicy would accept any server on first
+            # contact and open the connection to man-in-the-middle attacks.
+            self.client.set_missing_host_key_policy(paramiko.RejectPolicy())
             self.client.connect(
                 hostname=self.hostname,
                 username=self.username,
-                password=self.password,
                 port=self.port,
-                timeout=10 # Set a timeout for connection
+                key_filename=self.key_filename,
+                timeout=10,  # Set a timeout for connection
+                # Key or agent login only. No password is ever passed, so
+                # paramiko falls back to the SSH agent and ~/.ssh/ keys.
+                allow_agent=True,
+                look_for_keys=True,
             )
             logging.info(f"Successfully connected to {self.hostname}")
         except paramiko.AuthenticationException:
-            logging.error(f"Authentication failed for {self.username}@{self.hostname}.")
+            logging.error(f"Authentication failed for {self.username}@{self.hostname}. "
+                          "Configure SSH key or agent authentication.")
             self.client = None
             raise
         except paramiko.SSHException as e:
@@ -51,30 +71,33 @@ class SSHManager:
 
     def execute_command(self, command):
         """
-        Executes a command on the remote host and returns stdout and stderr.
+        Executes a command on the remote host and returns stdout, stderr and exit code.
 
         Args:
             command (str): The command to execute.
 
         Returns:
-            tuple: A tuple containing (stdout_output, stderr_output) or (None, None) if connection fails.
+            tuple: A tuple containing (stdout_output, stderr_output, exit_status).
+                   exit_status is the exit code of the remote command, or None
+                   when the command could not be executed at all.
         """
         if not self.client:
             logging.error("SSH client not connected. Cannot execute command.")
-            return None, "SSH client not connected."
+            return None, "SSH client not connected.", None
 
         logging.info(f"Executing command on {self.hostname}: {command}")
         try:
             stdin, stdout, stderr = self.client.exec_command(command, timeout=30) # Set a timeout for command execution
-            stdout_output = stdout.read().decode().strip()
-            stderr_output = stderr.read().decode().strip()
-            return stdout_output, stderr_output
+            stdout_output = stdout.read().decode(errors="replace").strip()
+            stderr_output = stderr.read().decode(errors="replace").strip()
+            exit_status = stdout.channel.recv_exit_status()
+            return stdout_output, stderr_output, exit_status
         except paramiko.SSHException as e:
             logging.error(f"SSH command execution failed for '{command}' on {self.hostname}: {e}")
-            return None, f"SSH command execution failed: {e}"
+            return None, f"SSH command execution failed: {e}", None
         except Exception as e:
             logging.error(f"Error executing command '{command}' on {self.hostname}: {e}")
-            return None, f"Error executing command: {e}"
+            return None, f"Error executing command: {e}", None
 
     def get_remote_os_distribution(self):
         """
@@ -88,24 +111,28 @@ class SSHManager:
         """
         os_info = {'id': 'default', 'id_like': [], 'platform': 'linux'} # Default to linux
 
-        # First, try to get platform from uname -a for broader classification (e.g., Windows)
-        stdout_uname, stderr_uname = self.execute_command("uname -a")
+        # Classify the platform from uname -s (kernel name only). Using the
+        # full uname -a output would let the hostname ('windows-gw') or WSL
+        # strings flip the platform.
+        stdout_uname, stderr_uname, _ = self.execute_command("uname -s")
         if stdout_uname:
-            uname_output = stdout_uname.lower()
-            if "windows" in uname_output or "microsoft" in uname_output: # Covers WSL/Cygwin that might also report linux
+            kernel_name = stdout_uname.strip().lower()
+            if kernel_name.startswith("windows") or "cygwin" in kernel_name or "msys" in kernel_name:
                 os_info['platform'] = "windows"
-            elif "darwin" in uname_output:
+            elif kernel_name == "darwin":
                 os_info['platform'] = "macos"
-            elif "linux" in uname_output: # Explicitly confirm Linux for os-release check
+            elif kernel_name == "linux":
                 os_info['platform'] = "linux"
-        
+            # Unknown kernel names keep the linux default and are still
+            # checked against /etc/os-release below.
+
         # If it's not a Linux platform, no need to check /etc/os-release
         if os_info['platform'] != "linux":
             logging.info(f"Detected non-Linux platform via uname: {os_info['platform']}. Skipping /etc/os-release.")
             return os_info
 
         logging.info(f"Attempting to detect OS distribution on {self.hostname} using /etc/os-release...")
-        stdout_os_release, stderr_os_release = self.execute_command("cat /etc/os-release")
+        stdout_os_release, stderr_os_release, _ = self.execute_command("cat /etc/os-release")
 
         if stderr_os_release and "No such file or directory" not in stderr_os_release:
             logging.warning(f"Could not read /etc/os-release on {self.hostname}. Stderr: {stderr_os_release}")
@@ -120,7 +147,7 @@ class SSHManager:
                 elif line.startswith("ID_LIKE="):
                     # ID_LIKE can be space-separated, e.g., "debian ubuntu"
                     os_info['id_like'] = [x.strip().lower() for x in line.split("=")[1].strip('"').split()]
-        
+
         logging.info(f"Detected OS Info: {os_info}")
         return os_info
 
@@ -136,10 +163,10 @@ class SSHManager:
 if __name__ == "__main__":
     load_dotenv() # Load environment variables from .env file
 
-    # Get SSH credentials from environment variables
     REMOTE_IP = os.getenv("REMOTE_IP")
     SSH_USER = os.getenv("SSH_USER")
-    SSH_PASS = os.getenv("SSH_PASS") # SSH_PASS can be None if using key-based auth or agent
+    REMOTE_PORT = int(os.getenv("REMOTE_PORT", "22"))
+    SSH_KEY_FILE = os.getenv("SSH_KEY_FILE") or None
 
     if not REMOTE_IP or not SSH_USER:
         logging.error("REMOTE_IP and SSH_USER must be set in the .env file.")
@@ -147,22 +174,18 @@ if __name__ == "__main__":
 
     ssh_manager = None
     try:
-        # Example usage:
-        ssh_manager = SSHManager(hostname=REMOTE_IP, username=SSH_USER, password=SSH_PASS)
+        ssh_manager = SSHManager(hostname=REMOTE_IP, username=SSH_USER, port=REMOTE_PORT, key_filename=SSH_KEY_FILE)
 
-        # Test command 1: Check hostname
-        stdout, stderr = ssh_manager.execute_command("hostname")
+        stdout, stderr, exit_code = ssh_manager.execute_command("hostname")
         if stdout:
             print(f"Hostname: {stdout}")
         if stderr:
             print(f"Error checking hostname: {stderr}")
 
-        # Test command 2: Get OS Distribution
         distro = ssh_manager.get_remote_os_distribution()
         print(f"Remote OS Distribution: {distro}")
 
-        # Test command 3: List files in /tmp (safe command)
-        stdout, stderr = ssh_manager.execute_command("ls -la /tmp")
+        stdout, stderr, exit_code = ssh_manager.execute_command("ls -la /tmp")
         if stdout:
             print(f"\nFiles in /tmp:\n{stdout}")
         if stderr:

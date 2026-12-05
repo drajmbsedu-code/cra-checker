@@ -1,23 +1,29 @@
 import logging
-import os
-import json
 from datetime import datetime
-from ssh_manager import SSHManager # Assuming SSHManager is available
+
+from ssh_manager import SSHManager
+from audit_logic import ensure_trace_handler, CommandValidator
 
 # Configure logging for audit tracing
 # This will create or append to .audit_trace.log in the current working directory
-logging.getLogger("audit_tracer").setLevel(logging.INFO)
-audit_trace_handler = logging.FileHandler(".audit_trace.log")
-audit_trace_handler.setFormatter(logging.Formatter('%(asctime)s - %(message)s'))
-logging.getLogger("audit_tracer").addHandler(audit_trace_handler)
 audit_tracer = logging.getLogger("audit_tracer")
+ensure_trace_handler()
 
 class Scanner:
     """
     Orchestrates the execution of audit commands on a remote host and logs the process.
+
+    Only rules whose execution-plan status is READY are ever executed. Rules
+    with any other status (SKIPPED, BLOCKED, ...) are recorded but their
+    commands are never sent to the remote host.
     """
     def __init__(self, ssh_manager: SSHManager):
+        ensure_trace_handler()
         self.ssh_manager = ssh_manager
+        # Re-validate every command at execution time. The execution plan is
+        # validated when it is built; this second check fails closed in case a
+        # hand-built or modified plan reaches the scanner.
+        self.command_validator = CommandValidator()
 
     def detect_platform(self):
         """
@@ -39,52 +45,87 @@ class Scanner:
 
         Args:
             execution_plan (list): A list of dictionaries, each containing rule details
-                                   and a 'command' to execute or a 'SKIPPED' status.
+                                   and a 'command' to execute or a non-READY status.
 
         Returns:
             list: A list of dictionaries, each containing the rule details,
-                  the command executed, its stdout, and stderr.
+                  the command executed, its stdout, stderr, exit code and an
+                  'execution_status' marker (COMPLETED or an error marker).
         """
         audit_results = []
         for rule in execution_plan:
             result_entry = rule.copy() # Start with a copy of the rule details
-            
-            mapping_id_used = rule.get('mapping_id_used', 'N/A')
+
             command_source = rule.get('command_source', 'N/A')
 
-            if rule['status'].startswith("SKIPPED"):
-                audit_tracer.info(f"[{datetime.now()}] SKIPPED: {rule['id']} - {rule['status']}")
+            if rule['status'] != "READY":
+                # SKIPPED and BLOCKED rules must never reach the remote host.
+                audit_tracer.info(f"[{datetime.now()}] NOT EXECUTED: {rule['id']} - {rule['status']}")
                 result_entry.update({
-                    "raw_output": "SKIPPED",
-                    "stdout": "SKIPPED - No Probe Defined",
+                    "raw_output": f"NOT EXECUTED ({rule['status']})",
+                    "stdout": "",
                     "stderr": "",
-                    "command_executed": rule.get('command', 'N/A'),
-                    "command_source": command_source
+                    "exit_code": None,
+                    "command_executed": rule.get('command'),
+                    "command_source": command_source,
+                    "executed": False,
+                    "permission_error": False,
+                    "execution_status": f"NOT EXECUTED - {rule['status']}",
                 })
                 audit_results.append(result_entry)
                 continue
 
             command_to_execute = rule['command']
-            audit_tracer.info(f"[{datetime.now()}] EXECUTING: {rule['id']} - Command: {command_to_execute}")
-            stdout, stderr = self.ssh_manager.execute_command(command_to_execute)
+            is_valid, reason = self.command_validator.validate(command_to_execute)
+            if not is_valid:
+                audit_tracer.warning(f"[{datetime.now()}] BLOCKED AT EXECUTION: {rule['id']} - Command: {command_to_execute} - Reason: {reason}")
+                result_entry.update({
+                    "raw_output": f"NOT EXECUTED (failed validation: {reason})",
+                    "stdout": "",
+                    "stderr": "",
+                    "exit_code": None,
+                    "command_executed": command_to_execute,
+                    "command_source": command_source,
+                    "executed": False,
+                    "permission_error": False,
+                    "execution_status": f"BLOCKED AT EXECUTION - {reason}",
+                })
+                audit_results.append(result_entry)
+                continue
 
-            # Note: paramiko's exec_command does not directly provide exit codes for channel.recv_exit_status()
-            # without reading stdout/stderr first, or using a different approach.
-            # For simplicity, we assume success if stdout is not None and stderr is minimal,
-            # or rely on main.py to handle subsequent analysis based on content.
-            # A more robust solution for exit codes would involve running `command; echo $?`
-            # and parsing the last line.
+            audit_tracer.info(f"[{datetime.now()}] EXECUTING: {rule['id']} - Command: {command_to_execute}")
+            stdout, stderr, exit_code = self.ssh_manager.execute_command(command_to_execute)
+
+            # A permission error means the data needed for the compliance
+            # decision could not be collected. The result is flagged so that
+            # neither the analyzer nor the report can treat it as compliant.
+            permission_error = bool(stderr) and "permission denied" in stderr.lower()
+
+            if stdout is None:
+                execution_status = "ERROR - SSH EXECUTION FAILED"
+            elif permission_error:
+                execution_status = "ERROR - PERMISSION DENIED"
+            else:
+                execution_status = "COMPLETED"
 
             result_entry.update({
                 "raw_output": f"STDOUT:\n{stdout}\nSTDERR:\n{stderr}",
                 "stdout": stdout,
                 "stderr": stderr,
+                "exit_code": exit_code,
                 "command_executed": command_to_execute,
-                "command_source": command_source # To be used in report for transparency
+                "command_source": command_source, # To be used in report for transparency
+                "executed": True,
+                "permission_error": permission_error,
+                "execution_status": execution_status,
             })
             audit_results.append(result_entry)
-            audit_tracer.info(f"[{datetime.now()}] COMPLETED: {rule['id']} - STDOUT length: {len(stdout) if stdout else 0}, STDERR length: {len(stderr) if stderr else 0}")
-        
+            audit_tracer.info(
+                f"[{datetime.now()}] COMPLETED: {rule['id']} - Status: {execution_status}, "
+                f"Exit code: {exit_code}, STDOUT length: {len(stdout) if stdout else 0}, "
+                f"STDERR length: {len(stderr) if stderr else 0}"
+            )
+
         return audit_results
 
 if __name__ == "__main__":

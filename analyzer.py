@@ -3,28 +3,27 @@ import os
 import logging
 import json # Added for parsing input
 
+from dotenv import load_dotenv
+
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 
-# The "Strict Auditor" Instruction
-STRICT_AUDITOR_PROMPT_TEMPLATE = """You are a CRA Compliance Auditor. You will be provided with a JSON list of audit results, where each item contains details about a specific audit rule, the command executed, and its standard output (stdout) and standard error (stderr).
+# The explainer prompt. The LLM writes per-rule explanations only; verdicts
+# are produced by the deterministic evaluators in evaluator.py and are
+# rendered in the report by code, so the LLM cannot change them.
+EXPLAINER_PROMPT_TEMPLATE = """You are a technical writer supporting a CRA (Cyber Resilience Act) compliance auditor. You will be provided with a JSON list of audit results, where each item contains details about a specific audit rule, the command executed, its standard output (stdout) and standard error (stderr), and a DETERMINISTIC verdict (PASS, FAIL, ERROR or ADVISORY) produced by rule-specific checks.
 
-Your task is to:
-1.  Review each audit result.
-2.  For each result, determine its compliance status (COMPLIANT, NON-COMPLIANT, or N/A).
-3.  If NON-COMPLIANT, provide concise and actionable remediation steps.
-4.  Map the findings to the 'section' and 'id' from the provided rules.
-5.  Output a single, professional Markdown table that summarizes all findings.
+Your task is to explain each result for a human reader. You MUST NOT change, confirm or restate any compliance verdict as your own judgement; the deterministic verdicts are authoritative and are rendered by the report itself, not by you.
 
-The Markdown table MUST have the following columns in this exact order: 'Status', 'CRA Clause', 'Severity', 'Rule ID', 'Rule Name', 'Description', 'Command Executed', 'Remediation'.
-- 'Status': Should be COMPLIANT, NON-COMPLIANT, or N/A.
-- 'CRA Clause': Corresponds to the 'section' field from the rule.
-- 'Severity': Corresponds to the 'severity' field from the rule.
-- 'Rule ID': Corresponds to the 'id' field from the rule.
-- 'Rule Name': Corresponds to the 'name' field from the rule.
-- 'Description': Corresponds to the 'description' field from the rule.
-- 'Command Executed': The command that was run.
-- 'Remediation': Specific actions to take for NON-COMPLIANT items. Leave blank for COMPLIANT or N/A.
+For EACH audit result, output exactly one line in this format:
+RULE <Rule-ID>: <one short paragraph explaining the evidence and, for FAIL results, concise remediation steps>
+
+Explanation rules:
+1.  Base the explanation only on the provided command output; do not invent data.
+2.  For FAIL results, provide concise and actionable remediation steps.
+3.  For ERROR results (for example a permission denied while collecting data), state that the evidence is insufficient and verification must be repeated with adequate privileges. NEVER imply that an ERROR result is compliant.
+4.  For ADVISORY results, explain what the collected data means and what a reviewer should look at.
+5.  Use the exact 'id' field of the rule in the RULE line. Output one line per rule in the input, in the same order. Do not output tables, headings or any verdict words of your own.
 
 ---
 JSON Audit Results:
@@ -32,13 +31,13 @@ JSON Audit Results:
 {json_audit_results}
 ```
 ---
-Based on the above audit results, provide your compliance assessment as a single Markdown table:
+Provide one RULE line per audit result:
 """
 
 class CRAAnalyzer:
     """
-    Manages local Ollama API calls and applies the "Strict Auditor" prompt
-    to analyze command outputs against CRA requirements.
+    Manages local Ollama API calls and applies the explainer prompt to describe
+    the deterministic audit verdicts for a human reader.
     """
     def __init__(self, model_name="llama3.1"): # Default model as per project spec
         self.model_name = os.getenv("OLLAMA_MODEL", model_name)
@@ -47,17 +46,17 @@ class CRAAnalyzer:
     def analyze_output(self, json_audit_results: str):
         """
         Analyzes a JSON string of command outputs using the local Ollama instance and the
-        "Strict Auditor" prompt.
+        explainer prompt.
 
         Args:
             json_audit_results (str): A JSON string containing a list of dictionaries,
                                       each representing an audit rule's execution
-                                      with its command output.
+                                      with its command output and deterministic verdict.
 
         Returns:
-            str: The LLM's compliance assessment in Markdown table format, or an error message.
+            str: The LLM's explanation in Markdown table format, or an error message.
         """
-        full_prompt = STRICT_AUDITOR_PROMPT_TEMPLATE.format(
+        full_prompt = EXPLAINER_PROMPT_TEMPLATE.format(
             json_audit_results=json_audit_results
         )
 
@@ -85,9 +84,9 @@ if __name__ == "__main__":
     # Example Usage: Simulate an audit with JSON input
     mock_audit_results_json = json.dumps([
         {
-            "id": "CRA-2.1-PORTS",
+            "id": "CRA-2.j-PORTS",
             "name": "Unnecessary Open Ports",
-            "section": "CRA Annex I (2.1) - Security by Design",
+            "section": "CRA Annex I Part I (2)(j) - Limit attack surfaces",
             "description": "Checks for unnecessary open ports to reduce attack surface.",
             "severity": "critical",
             "command_executed": "ss -tulpn",
@@ -96,20 +95,21 @@ Netid State      Recv-Q Send-Q Local Address:Port               Peer Address:Por
 tcp   LISTEN     0      128    127.0.0.1:25                    0.0.0.0:*
 tcp   LISTEN     0      128    0.0.0.0:22                      0.0.0.0:*
 """,
-            "stderr": ""
+            "stderr": "",
+            "verdict": "PASS",
+            "verdict_detail": "No unexpected public listeners; only loopback sockets and allowlisted ports.",
         },
         {
-            "id": "CRA-2.b-PASSWORDS-ROOT-SSH",
+            "id": "CRA-2.d-PASSWORDS-ROOT-SSH",
             "name": "Default/Null Passwords & Root SSH Login",
-            "section": "CRA Annex I (2.b) - Secure by Default",
+            "section": "CRA Annex I Part I (2)(d) - Protection from unauthorised access",
             "description": "Verifies that root SSH login is disabled and checks for accounts with empty or default passwords.",
             "severity": "critical",
-            "command_executed": "grep 'PermitRootLogin' /etc/ssh/sshd_config; grep -E '^(root|daemon)::+' /etc/shadow",
-            "stdout": """
-PermitRootLogin yes
-root::password_hash...
-""",
-            "stderr": ""
+            "command_executed": "grep -E 'Include|Match|PermitRootLogin' /etc/ssh/sshd_config\ngrep -E '^[^:]*::' /etc/shadow",
+            "stdout": "PermitRootLogin yes\n",
+            "stderr": "grep: /etc/shadow: Permission denied",
+            "verdict": "FAIL",
+            "verdict_detail": "PermitRootLogin is set to 'yes': direct root SSH login is allowed.",
         }
     ], indent=2)
 

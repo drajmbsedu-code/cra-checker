@@ -1,50 +1,72 @@
 # policy.yaml
 # The Legal Policy Layer
-# This file contains the "What" - purely legal/compliance requirements.
-# The 'mapping_id' links to the technical commands in commands.yaml.
+# This file contains the "What" - the CRA requirements and the deterministic
+# check configuration for each rule. The 'mapping_id' links to the technical
+# commands in commands.yaml; the 'check' block configures the deterministic
+# evaluator in evaluator.py. Rules without a check configuration are reported
+# as ADVISORY (data collected, no objective pass/fail criterion).
+#
+# Section labels refer to Regulation (EU) 2024/2847 (Cyber Resilience Act),
+# Annex I. Annex I has Part I (properties of products with digital elements,
+# point (1) and point (2) with lettered sub-points (a) to (m)) and Part II
+# (vulnerability handling requirements, points (1) to (8)). There is no
+# sub-point "2.1" in Annex I. Source: EUR-Lex CELEX:32024R2847, OJ L, 2024/2847.
 
 policy_name: "CRA Annex I Essential Requirements"
-version: "1.0"
+version: "1.2"
 
 rules:
-  - id: CRA-2.1-PORTS
-    mapping_id: CRA-2.1-PORTS
+  - id: CRA-2.j-PORTS
+    mapping_id: CRA-2.j-PORTS
     name: Unnecessary Open Ports
-    section: CRA Annex I (2.1) - Security by Design
-    description: Checks for unnecessary open ports to reduce attack surface.
+    section: CRA Annex I Part I (2)(j) - Limit attack surfaces
+    description: Checks for unnecessary open ports to reduce attack surface; Annex I Part I (2)(j) requires products to limit attack surfaces, including external interfaces.
     severity: critical
+    check:
+      type: listening_ports
+      allowed_public_ports: [22]
 
   - id: CRA-2.a-UNPATCHED
     mapping_id: CRA-2.a-UNPATCHED
     name: Unpatched Software
-    section: CRA Annex I (2.a) - Vulnerability Management
-    description: Identifies unpatched software packages that may contain known vulnerabilities.
+    section: CRA Annex I Part I (2)(a) - No known exploitable vulnerabilities
+    description: Identifies unpatched software packages that may contain known vulnerabilities; Annex I Part I (2)(a) requires products to be made available without known exploitable vulnerabilities.
     severity: high
+    check:
+      type: upgradable_packages
 
-  - id: CRA-2.b-PASSWORDS-ROOT-SSH
-    mapping_id: CRA-2.b-PASSWORDS-ROOT-SSH
+  - id: CRA-2.d-PASSWORDS-ROOT-SSH
+    mapping_id: CRA-2.d-PASSWORDS-ROOT-SSH
     name: Default/Null Passwords & Root SSH Login
-    section: CRA Annex I (2.b) - Secure by Default
-    description: Verifies that root SSH login is disabled and checks for accounts with empty or default passwords.
+    section: CRA Annex I Part I (2)(d) - Protection from unauthorised access
+    description: Verifies that root SSH login is disabled and checks for accounts with empty passwords; Annex I Part I (2)(d) requires protection from unauthorised access through appropriate control mechanisms such as authentication and access management. Empty default passwords also relate to (2)(b) secure by default.
     severity: critical
+    check:
+      type: root_ssh_hardening
 
   - id: CRA-2.j-RUNNING-SERVICES
     mapping_id: CRA-2.j-RUNNING-SERVICES
     name: Running Services
-    section: CRA Annex I (2.j) - Attack Surface Reduction
-    description: Lists all currently running system services to identify potentially unneeded active components.
+    section: CRA Annex I Part I (2)(j) - Limit attack surfaces
+    description: Lists all currently running system services to identify potentially unneeded active components; Annex I Part I (2)(j) requires products to limit attack surfaces.
     severity: medium
+    check:
+      type: running_services
 
-  - id: CRA-2.a-KERNAL-VULNERABILITIES
-    mapping_id: CRA-2.a-KERNAL-VULNERABILITIES
+  - id: CRA-2.a-KERNEL-VULNERABILITIES
+    mapping_id: CRA-2.a-KERNEL-VULNERABILITIES
     name: Check for Kernel Vulnerabilities
-    section: CRA Annex I (2.a) - Vulnerability Management
-    description: Checks for known kernel vulnerabilities using a common tool.
+    section: CRA Annex I Part I (2)(a) - No known exploitable vulnerabilities
+    description: Reports the running kernel version against Annex I Part I (2)(a). A version string alone cannot prove the absence of known vulnerabilities, so this rule is advisory.
     severity: critical
+    check:
+      type: kernel_version
 
-  - id: CRA-2.f-FIREWALL-STATUS
-    mapping_id: CRA-2.f-FIREWALL-STATUS
+  - id: CRA-2.j-FIREWALL-STATUS
+    mapping_id: CRA-2.j-FIREWALL-STATUS
     name: Firewall Status
-    section: CRA Annex I (2.f) - Minimise attack surface
-    description: Checks the status of the system firewall.
+    section: CRA Annex I Part I (2)(j) - Limit attack surfaces
+    description: Checks the status of the system firewall; an active firewall supports Annex I Part I (2)(j) by limiting the attack surface.
     severity: high
+    check:
+      type: firewall_state
